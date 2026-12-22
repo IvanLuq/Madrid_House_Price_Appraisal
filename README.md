@@ -1,116 +1,74 @@
 # Madrid House Price Appraisal
 
-End-to-end Data Science project predicting Madrid property listing prices from public Idealista / Fotocasa data. Covers the full ML lifecycle: data cleaning, feature engineering, EDA, model selection via nested cross-validation, statistical comparison, model interpretation (PDP + SHAP), and a FastAPI appraisal webapp.
+Estimates the asking price of a home in Madrid from what a buyer can see in an online listing. We compared seven models on 21,742 listings and built a web demo with the best one.
 
-This project was developed as the final assignment for the *Applied Data Science* course at Reykjavík University of Iceland.
+![The web demo: click a point on the map, describe the home and get an estimate with its likely range](figures/web_demo.png)
 
-## Problem
+## Results
 
-Given a Madrid listing (size, rooms, neighbourhood, amenities, …), predict its `buy_price` in euros. Two research questions:
+The final model is LightGBM. On homes it had never seen, its average error is **16.2%**.
 
-1. **Can listing-level features predict price accurately enough to be useful for valuation?**
-2. **Which features actually drive the predicted price** — size, location, or amenities?
+| How it was measured | R² | Average error (MAPE) | Median error |
+|---|---|---|---|
+| Nested cross-validation, used to choose the model | 0.945 | 14.6% | €36,086 |
+| **Held-out test set, used once at the end** | **0.885** | **16.2%** | **€42,705** |
 
-## Dataset
+All seven models, in nested cross-validation:
 
-- **Source:** `houses_Madrid.csv` (~21,742 listings × 58 raw columns) — Idealista / Fotocasa snapshot.
-- **Target:** `buy_price` (€), log-transformed via `np.log1p` during training.
-- **Stored in:** `data/houses_Madrid.csv`.
+| Model | R² | MAPE | RMSE (€) |
+|---|---|---|---|
+| **LightGBM** | 0.945 | **14.58%** | **237,751** |
+| XGBoost | 0.951 | 14.95% | 249,491 |
+| GradientBoosting | 0.951 | 15.05% | 246,470 |
+| RandomForest | 0.918 | 19.57% | 299,292 |
+| Linear Regression | 0.912 | 20.41% | 459,055 |
+| ElasticNet | 0.911 | 20.55% | 464,218 |
+| Ridge | 0.903 | 21.38% | 396,455 |
 
-## Pipeline summary
+**What we learned**
 
-Preprocessing (pre-split):
-1. Filter rows by `built_year ≥ 1850`.
-2. Group-impute amenity flags by build-year decade cohort.
-3. Drop columns with > 75 % effective missing ratio (binary-aware — protects `has_*` flags).
-4. Mode-fill orientation flags.
-5. Parse `neighborhood_id` → integer IDs + one-hot district encoding, drop reference categories.
-6. Drop one column of every pair with `|ρ| > 0.9`.
+- Size is the strongest predictor by far, followed by the district, which is split into several rows in the chart below.
+- More tuning barely helps. The error that remains seems to come from what a listing doesn't say, such as the quality of the interior.
+- We did not reach our own target of an error under 7.5%, so the estimate is a guide and not a professional valuation.
 
-Post-split (inside `ColumnTransformer`):
-- Skewed continuous features → log + standard-scale.
-- Non-skewed continuous → standard-scale.
-- Binary flags → passthrough.
-- `VarianceThreshold` filter.
+<img src="figures/fig2a_shap_beeswarm.png" width="600" alt="SHAP values: how much each feature moves the predicted price">
 
-Train / test split is **80/20**, stratified by neighbourhood density.
+## Try the web demo
 
-## Models compared
-
-| Family | Models |
-|---|---|
-| Linear | LinearRegression, Ridge, ElasticNet |
-| Trees | DecisionTree, RandomForest |
-| Boosting | XGBoost, LightGBM, GradientBoosting |
-| Neural | PyTorch residual MLP (exploratory) |
-
-Selection done via **nested cross-validation** (5 outer × 3 inner folds) with `RandomizedSearchCV`.
-
-## Headline results
-
-**10-fold cross-validation on the training set** (pre-tuning):
-
-| Model | R² | MAE (€) | MAPE | RMSE (€) |
-|---|---|---|---|---|
-| **XGBoost** | **0.946** | 111,465 | 15.82 % | 254,878 |
-| LightGBM | 0.945 | 114,162 | 16.05 % | 259,755 |
-| RandomForest | 0.940 | 110,880 | 16.21 % | 257,409 |
-| GradientBoosting | 0.916 | 140,642 | 20.63 % | 311,751 |
-| Ridge | 0.912 | 163,258 | 20.41 % | 459,806 |
-| DecisionTree | 0.886 | 144,886 | 22.22 % | 347,300 |
-
-**Final test-set evaluation (LightGBM with tuned hyperparameters):**
-
-| Metric | Value |
-|---|---|
-| R² | **0.885** |
-| MAE | € 114,756 |
-| MedAE | € 42,705 |
-| RMSE | € 242,619 |
-| MAPE | 16.23 % |
-
-Paired comparison (single test fold) found **XGBoost** and **LightGBM** statistically indistinguishable; LightGBM was chosen as the production model on training-time grounds. The final fitted model is saved as `best_lgbm.pkl`.
-
-## Key findings
-
-- `sq_mt_built` is by far the dominant non-leakage predictor (RF importance ≈ 0.77, single-feature R² ≈ 0.78). The ceiling around R² ≈ 0.94 in CV is largely carried by size.
-- Validation curves all hit their optima at the boundary of the search range — the model is already near its data-imposed performance ceiling. Further hyperparameter tuning gives diminishing returns.
-- Linear models are competitive on R² but pay a large MAPE penalty — they underestimate the very expensive listings.
-- SHAP analysis confirms size as the global driver, with district encoding (Salamanca, Chamartín, Centro) as the second-strongest signal.
-
-## What's in this repo
-
-```
-├── working.ipynb                       # The full working notebook
-├── Data_Science_Final_Project.pdf      # Written report
-├── Madrid_Property_Prices_Presentation.pptx
-├── best_lgbm.pkl                       # Final fitted LightGBM model (used by webapp)
-├── data/houses_Madrid.csv              # Input dataset
-├── webapp/                             # FastAPI appraisal demo
-├── plots/                              # Generated figures
-└── *.png                               # Diagnostic plots (overfit, PDP, SHAP, …)
+```bash
+cd webapp
+pip install -r requirements.txt
+uvicorn app:app --port 8000
 ```
 
-## Want the detail?
+Then open http://127.0.0.1:8000. It runs on your computer and needs no keys or accounts. See [webapp/README.md](webapp/README.md) for how it works.
 
-The notebook and the report cover everything in depth — preprocessing rationale, EDA, model selection, statistical tests, interpretation. **For a full walkthrough see:**
+## How it works
 
-- **`Data_Science_Final_Project.pdf`** — written report (recommended starting point)
-- **`working.ipynb`** — runnable end-to-end notebook with all code, plots, and outputs
+1. **Clean the data:** remove impossible build years, fill missing amenities by decade, and drop columns with too many gaps.
+2. **Avoid leaks:** split the data 80/20 first, then learn every transformation from the training part only.
+3. **Compare models:** nested cross-validation with 5 outer and 3 inner folds.
+4. **Test once:** measure the chosen model on the held-out homes.
+5. **Explain it:** partial dependence and SHAP values show what drives each price.
 
-## Running the notebook
+## What is in this repository
+
+| Path | Content |
+|---|---|
+| [`Data_Science_Final_Project.pdf`](Data_Science_Final_Project.pdf) | The full report. Start here for the details |
+| [`working.ipynb`](working.ipynb) | The notebook with all the code and outputs |
+| [`webapp/`](webapp) | The web demo (FastAPI and Leaflet) |
+| [`figures/`](figures) | Every chart from the analysis |
+| `data/houses_Madrid.csv` | The listings (Idealista and Fotocasa) |
+| `best_lgbm.pkl` | The trained model that the demo uses |
+
+To run the notebook, start Jupyter from the root of the repository:
 
 ```bash
 pip install pandas numpy scikit-learn matplotlib scipy xgboost lightgbm torch shap regex
 jupyter notebook working.ipynb
 ```
 
-Tested on Python 3.14. The notebook expects to be launched from the repo root so `./data/houses_Madrid.csv` resolves.
+## Team
 
-## Webapp
-
-A small FastAPI demo lives in `webapp/` and serves the fitted `best_lgbm.pkl` model as an interactive appraisal form. See `webapp/README.md` for setup.
-
-## Authors
-
-University group project — see commit history.
+Final project for Applied Data Science, a master's course at Reykjavík University (May 2026), by Davíð Rúnar Matthíasson, Iván Luque García and Julian Lorenz. Iván built the price estimator and the web demo.
